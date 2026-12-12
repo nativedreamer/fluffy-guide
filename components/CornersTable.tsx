@@ -29,7 +29,7 @@ export const CornersTable: React.FC<CornersTableProps> = ({ fixtures, onSelectMa
         </div>
         <div className="text-right text-xs font-mono text-emerald-300/80">
           <div>Analysis Date: <strong className="text-white">{currentDate}</strong></div>
-          <div className="text-[11px] text-emerald-400/70 max-w-xs">Coverage: {coverage || 'ESPN competitions with verified samples'}</div>
+          <div className="text-[11px] text-emerald-400/70 max-w-xs">Coverage: {coverage || 'ESPN football leagues with verified events'}</div>
         </div>
       </div>
       <div className="flex gap-2 items-start px-4 sm:px-6 py-3 bg-amber-950/30 border-b border-amber-900/60 text-xs text-amber-200">

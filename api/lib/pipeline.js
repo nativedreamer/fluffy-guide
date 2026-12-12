@@ -1,4 +1,4 @@
-import { ALL_COMPETITIONS } from './competitions.js';
+import { BASKETBALL_COMPETITIONS, FOOTBALL_COMPETITIONS, discoverFootballCompetitions } from './competitions.js';
 import { loadDataset, mergeSamples, samplesForTeam, saveDataset } from './dataset.js';
 import { parseEspnOdds, toFixtureOdds } from './odds.js';
 import { projectBookings, projectCorners } from './project.js';
@@ -23,7 +23,7 @@ const memory = {
 let pendingBuild = null;
 let pendingKey = '';
 
-const CUP_LEAGUE_CODES = new Set(['uefa.champions', 'uefa.europa', 'uefa.europa.conf']);
+const NON_LEAGUE_TERMS = /cup|trophy|play-?off|super cup|friendly|exhibition|all-?star/i;
 
 function numberEnv(name, fallback) {
   const value = Number(process.env[name]);
@@ -74,16 +74,13 @@ function streakStats(marks) {
   return { wins, losses, strongWin, strongLoss, label, form: last.join('') || '-----' };
 }
 
-function isLeagueOnlyFootball(fixture) {
+export function isLeagueOnlyFootball(fixture) {
   if (!fixture || fixture.sport !== 'Football') return false;
   if (fixture.lowStakes) return false;
-  const code = String(fixture.leagueCode || '').toLowerCase();
-  if (CUP_LEAGUE_CODES.has(code)) return false;
   const blob = `${fixture.league || ''} ${fixture.country || ''}`.toLowerCase();
-  if (/women|wnba|youth|u19|u20|u21|u23|cup|trophy|play-?off/i.test(blob) && !/league|liga|serie|premier|bundes|eredivisie|primeira|championship|allsvenskan|superliga|mls|brasileirao/i.test(blob)) {
-    return false;
-  }
-  return true;
+  // “All football leagues” includes women’s and youth leagues. Cups,
+  // trophies, playoffs, and friendlies are competitions rather than leagues.
+  return !NON_LEAGUE_TERMS.test(blob);
 }
 
 function catDateKey(iso) {
@@ -256,13 +253,24 @@ function toFixture(event, competition, now, today) {
 async function loadScoreboards(days, now) {
   const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
   const dates = Array.from({ length: days }, (_, index) => dateKey(addDays(today, index)));
-  const jobs = dates.flatMap((date) => ALL_COMPETITIONS.map((competition) => ({ date, competition })));
   const warnings = [];
+  let footballCompetitions = FOOTBALL_COMPETITIONS;
+  try {
+    footballCompetitions = await discoverFootballCompetitions(fetchJson);
+  } catch (error) {
+    warnings.push(`ESPN football league catalog unavailable; using verified fallback list: ${error.message}`);
+  }
+  const competitions = [...footballCompetitions, ...BASKETBALL_COMPETITIONS];
+  const jobs = dates.flatMap((date) => competitions.map((competition) => ({ date, competition })));
   const pages = await mapPool(jobs, 4, async ({ date, competition }) => {
     const url = `https://site.api.espn.com/apis/site/v2/sports/${competition.sport}/${competition.league}/scoreboard?dates=${date}`;
     try {
       const payload = await fetchJson(url);
-      return (payload.events || []).map((event) => toFixture(event, competition, now, today)).filter(Boolean);
+      const publishedLeague = payload.leagues?.[0] || payload.league || {};
+      const resolvedCompetition = publishedLeague.name || publishedLeague.displayName
+        ? { ...competition, label: publishedLeague.name || publishedLeague.displayName, country: publishedLeague.country?.name || competition.country }
+        : competition;
+      return (payload.events || []).map((event) => toFixture(event, resolvedCompetition, now, today)).filter(Boolean);
     } catch (error) {
       warnings.push(`${competition.label} ${date}: ${error.message}`);
       return [];

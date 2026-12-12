@@ -1,4 +1,4 @@
-/** ESPN league codes verified against the public scoreboard (invalid codes omitted). */
+/** Verified fallback league codes used only when ESPN's live catalog is unavailable. */
 export const FOOTBALL_COMPETITIONS = [
   { sport: 'soccer', league: 'eng.1', label: 'Premier League', country: 'England' },
   { sport: 'soccer', league: 'eng.2', label: 'Championship', country: 'England' },
@@ -40,6 +40,35 @@ export const FOOTBALL_COMPETITIONS = [
   { sport: 'soccer', league: 'uefa.europa', label: 'UEFA Europa League', country: 'Europe' },
   { sport: 'soccer', league: 'uefa.europa.conf', label: 'UEFA Conference League', country: 'Europe' }
 ];
+
+const ESPN_SOCCER_LEAGUE_CATALOG = 'https://sports.core.api.espn.com/v2/sports/soccer/leagues?limit=500&lang=en&region=us';
+let footballCatalogPromise;
+
+function codeFromRef(ref) {
+  const match = String(ref || '').match(/\/leagues\/([^?/#]+)/);
+  return match?.[1] || null;
+}
+
+/** Discover every soccer league identifier ESPN currently publishes. */
+export async function discoverFootballCompetitions(fetcher) {
+  if (!footballCatalogPromise) {
+    footballCatalogPromise = fetcher(ESPN_SOCCER_LEAGUE_CATALOG).then((payload) => {
+      const codes = (payload?.items || [])
+        .map((item) => codeFromRef(item?.$ref))
+        .filter(Boolean);
+      const unique = [...new Set(codes)];
+      if (!unique.length) throw new Error('ESPN soccer league catalog returned no league identifiers');
+      return unique.map((league) => ({
+        sport: 'soccer',
+        league,
+        // The scoreboard payload replaces this fallback with ESPN's published name.
+        label: league,
+        country: 'Football'
+      }));
+    });
+  }
+  return footballCatalogPromise;
+}
 
 export const BASKETBALL_COMPETITIONS = [
   { sport: 'basketball', league: 'nba', label: 'NBA', country: 'USA' },
