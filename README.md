@@ -1,26 +1,40 @@
-# Fluffy Guide — Live Sports Fixture Radar
+# TipHarvest
 
-A React 19, TypeScript, Tailwind CSS, and Vite fixture radar. Upcoming matches come from ESPN scoreboards. Corner and booking projections come from ESPN match-summary boxscores stored in `data/corner-booking-samples.json`, not from guessed league averages.
+TipHarvest is a Vercel-deployable Next.js PWA that scans user-approved betting sites for explicitly marked free-tip sections. It never fabricates tips, never clicks ads or shorteners, and preserves source provenance for every extracted record.
 
-## Analysis backend
-
-- `GET /api/fixtures?days=6` — upcoming football and basketball fixtures, published prices, and form.
-- `GET /api/analysis?days=6&sport=FOOTBALL|BASKETBALL|BOTH&targetOdds=10` — the same fixtures plus corner projections, card projections, and an accumulator.
-- The accumulator keeps the existing confidence filter. When boxscores exist, a shrunk Poisson or normal model is merged on top: the leg is removed if that model puts the side under 50%, or if the devigged price is more than 8 points shorter than the model. Corners and cards still need the historical hit rate, and the shrunk count model has to clear the same line.
-- Corner totals are home corners won plus away corners won. Card totals are yellow cards plus red cards. Half-by-half corners stay "Data unavailable" because ESPN key events do not list corners.
-- `npm run refresh` rebuilds the sample file from current ESPN summaries.
-
-No sports prediction is guaranteed. Odds and team news can change before kickoff.
-
-## Local development
+## Run locally
 
 ```bash
 npm install
-npm test
 npm run dev
 ```
 
-## Deploy
+Open `http://localhost:3000` and add one or more HTTP(S) seed URLs. The scanner accepts at most five URLs per run.
 
-Connect the repository to Vercel with build command `npm run build` and output directory `dist`. The `/api` functions serve the analysis. Do not rewrite `/api/*` to `index.html`.
+## Integrity rules
 
+- Only blocks matching markers such as `free tips`, `free picks`, `free predictions`, `today's free`, or `daily free` are eligible.
+- Blocks marked VIP, premium, paid, subscription, fixed, buy, login, or members only are excluded.
+- Links are inspected passively from `href` attributes. Ads and trackers are dropped. Shorteners and redirectors are quarantined and never followed.
+- Empty or blocked pages return an explicit status and an empty tip list.
+- Each tip includes `source_url`, UTC `scraped_at`, `section_heading`, and verbatim `raw_text`.
+
+## Optional environment variables
+
+Copy `.env.example` to `.env.local`. `HEADLESS_FETCH_URL` and `HEADLESS_FETCH_TOKEN` can point to an approved external browser-fetch service for JavaScript-rendered pages. If they are absent, the scanner reports `requires_js_rendering` instead of inventing results.
+
+Set `AGENT_FEED_API_KEY` to require `x-api-key` or `Authorization: Bearer ...` for `/api/agent-feed`.
+
+The default store is an in-memory latest-result store, so the app is safe without a database. Replace `lib/scan-store.ts` with a Vercel KV, Postgres, or Upstash implementation when durable multi-instance history is needed.
+
+## Test and build
+
+```bash
+npm test
+npm run lint
+npm run build
+```
+
+## Deploy to Vercel
+
+Import the repository into Vercel. The project uses the Next.js framework automatically. Add optional environment variables in Project Settings, then deploy.
