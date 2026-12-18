@@ -17,6 +17,8 @@ Open `http://localhost:3000` and add one or more HTTP(S) seed URLs. The scanner 
 - Blocks marked VIP, premium, paid, subscription, fixed, buy, login, or members only are excluded.
 - Links are inspected passively from `href` attributes. Ads and trackers are dropped. Shorteners and redirectors are quarantined and never followed.
 - Approved content links are crawled one hop from the seed pages with no page-count cap. Links found on crawled pages are recorded but are not recursively crawled.
+- Requests are deduplicated and paced with an 800 ms minimum gap per domain. HTTP 429 responses stop that page without aggressive retries; no public proxy list is used.
+- The dashboard keeps the table compact by hiding the long raw-text field; `raw_text` remains preserved in JSON/CSV exports and the agent feed.
 - Empty or blocked pages return an explicit status and an empty tip list.
 - Each tip includes `source_url`, UTC `scraped_at`, `section_heading`, and verbatim `raw_text`.
 

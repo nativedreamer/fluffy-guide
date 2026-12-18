@@ -10,6 +10,7 @@ export const dynamic = 'force-dynamic';
 const MAX_SEEDS = 5;
 const MAX_APPROVED_DOMAINS = 20;
 const TIMEOUT_MS = 10_000;
+const MIN_DOMAIN_GAP_MS = 800;
 const USER_AGENT = 'TipHarvest/1.0 (+https://vercel.com; free-tip section scanner)';
 
 type CrawlTarget = { url: string; depth: 0 | 1; crawledFrom?: string };
@@ -32,7 +33,15 @@ function domainApproved(url: string, approvedDomains: Set<string>) {
   return Boolean(host) && [...approvedDomains].some((domain) => host === domain || host.endsWith(`.${domain}`));
 }
 
-async function fetchHtml(url: string) {
+async function waitForDomain(hostLastRequest: Map<string, number>, url: string) {
+  const host = hostname(url);
+  const elapsed = Date.now() - (hostLastRequest.get(host) || 0);
+  if (elapsed < MIN_DOMAIN_GAP_MS) await new Promise((resolve) => setTimeout(resolve, MIN_DOMAIN_GAP_MS - elapsed));
+  hostLastRequest.set(host, Date.now());
+}
+
+async function fetchHtml(url: string, hostLastRequest: Map<string, number>) {
+  await waitForDomain(hostLastRequest, url);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
@@ -42,6 +51,7 @@ async function fetchHtml(url: string) {
       headers: { accept: 'text/html,application/xhtml+xml', 'user-agent': USER_AGENT }
     });
     const html = await response.text();
+    if (response.status === 429) return { html: '', status: 'fetch_failed' as const, error: 'Source rate-limited the scanner (HTTP 429); no retry was attempted.' };
     if (response.status === 401 || response.status === 403 || response.status === 451) {
       return { html: '', status: 'blocked' as const, error: `Source returned HTTP ${response.status}.` };
     }
@@ -105,13 +115,14 @@ export async function POST(request: Request) {
   const discovered = new Set<string>();
   const errors: ScanResult['errors'] = [];
   const approved = new Set(approvedDomains);
+  const hostLastRequest = new Map<string, number>();
   const queue: CrawlTarget[] = [...new Set(seedUrls)].map((url) => ({ url, depth: 0 }));
   const queued = new Set(queue.map((target) => target.url));
   let duplicatesSkipped = 0;
 
   while (queue.length) {
     const target = queue.shift()!;
-    const fetched = await fetchHtml(target.url);
+    const fetched = await fetchHtml(target.url, hostLastRequest);
     const headless = fetched.status === 'ok' ? await fetchWithOptionalHeadless(target.url, fetched.html) : { html: '', usedHeadless: false, error: null };
     const html = headless.html || fetched.html;
     const links = html ? collectLinks(html, target.url) : { buckets: emptyBuckets(), discovered_domains: [] };
