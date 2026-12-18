@@ -18,6 +18,13 @@ describe('strict free-tip extraction', () => {
     expect(tips[0].raw_text).toContain('Open FC vs Public FC');
   });
 
+  it('accepts WordPress free-tip articles with fixed-match metadata tags', () => {
+    const html = '<article class="post category-free-tips tag-free-fixed-matches"><header><h2 class="entry-title"><a>Free Tips</a></h2></header><div class="entry-content"><p><strong>Welcome to our FREE TIPS for Today</strong></p><p>Date: 18.12.2026 League: Netherlands Eredivisie Match: Telstar – Willem II Prediction: Over 2.5 (1.75) Result: ?:?</p></div></article>';
+    const tips = extractFreeTips(html, 'https://validfixedmatches.com/', '2026-12-18T12:00:00.000Z');
+    expect(tips).toHaveLength(1);
+    expect(tips[0]).toMatchObject({ section_heading: 'Free Tips', fixture: 'Telstar – Willem II', pick: 'Over 2.5', odds: '1.75' });
+  });
+
   it('returns an empty array when no free-tip section exists', () => {
     expect(extractFreeTips('<section><h2>Premium predictions</h2><p>Paid FC vs Member FC</p></section>', source)).toEqual([]);
   });
