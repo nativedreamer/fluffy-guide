@@ -9,13 +9,14 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:3000` and add one or more HTTP(S) seed URLs. The scanner accepts at most five URLs per run.
+Open `http://localhost:3000` and add one or more HTTP(S) seed URLs. The scanner accepts at most five URLs per run. After a scan, select discovered betting-platform domains in the Link mailroom approval list and run the scan again to crawl their approved content links.
 
 ## Integrity rules
 
 - Only blocks matching markers such as `free tips`, `free picks`, `free predictions`, `today's free`, or `daily free` are eligible.
 - Blocks marked VIP, premium, paid, subscription, fixed, buy, login, or members only are excluded.
 - Links are inspected passively from `href` attributes. Ads and trackers are dropped. Shorteners and redirectors are quarantined and never followed.
+- Approved content links are crawled one hop from the seed pages with no page-count cap. Links found on crawled pages are recorded but are not recursively crawled.
 - Empty or blocked pages return an explicit status and an empty tip list.
 - Each tip includes `source_url`, UTC `scraped_at`, `section_heading`, and verbatim `raw_text`.
 

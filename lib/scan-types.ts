@@ -33,6 +33,8 @@ export interface PageResult {
   links: LinkBuckets;
   discovered_domains: string[];
   error: string | null;
+  depth?: 0 | 1;
+  crawled_from?: string;
   requires_js_rendering?: boolean;
 }
 

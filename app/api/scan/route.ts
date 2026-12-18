@@ -7,9 +7,12 @@ import type { LinkBuckets, PageResult, ScanResult } from '@/lib/scan-types';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const MAX_URLS = 5;
+const MAX_SEEDS = 5;
+const MAX_APPROVED_DOMAINS = 20;
 const TIMEOUT_MS = 10_000;
 const USER_AGENT = 'TipHarvest/1.0 (+https://vercel.com; free-tip section scanner)';
+
+type CrawlTarget = { url: string; depth: 0 | 1; crawledFrom?: string };
 
 function validHttpUrl(value: unknown): value is string {
   if (typeof value !== 'string' || !value.trim()) return false;
@@ -18,6 +21,15 @@ function validHttpUrl(value: unknown): value is string {
 
 function emptyBuckets(): LinkBuckets {
   return { content: [], quarantined: [], dropped: [] };
+}
+
+function hostname(value: string) {
+  try { return new URL(value).hostname.toLowerCase(); } catch { return ''; }
+}
+
+function domainApproved(url: string, approvedDomains: Set<string>) {
+  const host = hostname(url);
+  return Boolean(host) && [...approvedDomains].some((domain) => host === domain || host.endsWith(`.${domain}`));
 }
 
 async function fetchHtml(url: string) {
@@ -72,12 +84,18 @@ export async function POST(request: Request) {
   const started = new Date().toISOString();
   let body: unknown;
   try { body = await request.json(); } catch { body = null; }
-  const rawUrls = body && typeof body === 'object' && 'seedUrls' in body ? (body as { seedUrls?: unknown }).seedUrls : null;
-  const seedUrls = Array.isArray(rawUrls) ? rawUrls.filter(validHttpUrl).map((url) => url.trim()) : [];
-  if (!Array.isArray(rawUrls) || seedUrls.length === 0 || seedUrls.length > MAX_URLS || seedUrls.length !== rawUrls.length) {
+  const rawBody = body && typeof body === 'object' ? body as { seedUrls?: unknown; approvedDomains?: unknown } : {};
+  const rawSeeds = rawBody.seedUrls;
+  const rawApprovedDomains = rawBody.approvedDomains;
+  const seedUrls = Array.isArray(rawSeeds) ? rawSeeds.filter(validHttpUrl).map((url) => url.trim()) : [];
+  const approvedDomains = Array.isArray(rawApprovedDomains)
+    ? rawApprovedDomains.filter((domain): domain is string => typeof domain === 'string' && /^[a-z0-9.-]+$/i.test(domain.trim())).map((domain) => domain.trim().toLowerCase())
+    : [];
+  const invalidApprovedDomains = rawApprovedDomains !== undefined && (!Array.isArray(rawApprovedDomains) || approvedDomains.length !== rawApprovedDomains.length);
+  if (!Array.isArray(rawSeeds) || seedUrls.length === 0 || seedUrls.length > MAX_SEEDS || seedUrls.length !== rawSeeds.length || approvedDomains.length > MAX_APPROVED_DOMAINS || invalidApprovedDomains) {
     return NextResponse.json({
       run_summary: { pages_scanned: 0, tips_extracted: 0, duplicates_skipped: 0, quarantined_links: 0, errors: 1, started_at: started, finished_at: new Date().toISOString() },
-      tips: [], link_buckets: emptyBuckets(), discovered_domains: [], errors: [{ source_url: '', status: 'invalid_input', reason: 'Provide between 1 and 5 valid HTTP(S) seedUrls.' }], pages: []
+      tips: [], link_buckets: emptyBuckets(), discovered_domains: [], errors: [{ source_url: '', status: 'invalid_input', reason: `Provide 1-${MAX_SEEDS} valid HTTP(S) seedUrls and at most ${MAX_APPROVED_DOMAINS} valid approvedDomains.` }], pages: []
     } satisfies ScanResult, { status: 400 });
   }
 
@@ -86,14 +104,18 @@ export async function POST(request: Request) {
   const linkBuckets = emptyBuckets();
   const discovered = new Set<string>();
   const errors: ScanResult['errors'] = [];
+  const approved = new Set(approvedDomains);
+  const queue: CrawlTarget[] = [...new Set(seedUrls)].map((url) => ({ url, depth: 0 }));
+  const queued = new Set(queue.map((target) => target.url));
   let duplicatesSkipped = 0;
 
-  for (const sourceUrl of [...new Set(seedUrls)]) {
-    const fetched = await fetchHtml(sourceUrl);
-    const headless = fetched.status === 'ok' ? await fetchWithOptionalHeadless(sourceUrl, fetched.html) : { html: '', usedHeadless: false, error: null };
+  while (queue.length) {
+    const target = queue.shift()!;
+    const fetched = await fetchHtml(target.url);
+    const headless = fetched.status === 'ok' ? await fetchWithOptionalHeadless(target.url, fetched.html) : { html: '', usedHeadless: false, error: null };
     const html = headless.html || fetched.html;
-    const links = html ? collectLinks(html, sourceUrl) : { buckets: emptyBuckets(), discovered_domains: [] };
-    const linkCounts = (Object.keys(linkBuckets) as Array<keyof LinkBuckets>);
+    const links = html ? collectLinks(html, target.url) : { buckets: emptyBuckets(), discovered_domains: [] };
+    const linkCounts = Object.keys(linkBuckets) as Array<keyof LinkBuckets>;
     for (const bucket of linkCounts) linkBuckets[bucket].push(...links.buckets[bucket]);
     links.discovered_domains.forEach((domain) => discovered.add(domain));
 
@@ -102,7 +124,7 @@ export async function POST(request: Request) {
     let tips: PageResult['tips'] = [];
     let requiresJs = false;
     if (html && fetched.status === 'ok') {
-      tips = extractFreeTips(html, sourceUrl);
+      tips = extractFreeTips(html, target.url);
       if (!tips.length) {
         pageStatus = 'no_free_tips';
         error = headless.usedHeadless ? 'No matching free-tip section was found after headless rendering.' : 'No matching free-tip section was found in the fetched HTML.';
@@ -114,14 +136,24 @@ export async function POST(request: Request) {
       error = headless.error;
       requiresJs = true;
     }
-    if (pageStatus !== 'ok') errors.push({ source_url: sourceUrl, status: pageStatus, reason: error || 'No free tips found.' });
+    if (pageStatus !== 'ok') errors.push({ source_url: target.url, status: pageStatus, reason: error || 'No free tips found.' });
+
     const seenIds = new Set(allTips.map((tip) => tip.id));
     const uniqueTips = tips.filter((tip) => {
       if (seenIds.has(tip.id)) { duplicatesSkipped += 1; return false; }
       seenIds.add(tip.id); return true;
     });
     allTips.push(...uniqueTips);
-    pages.push({ source_url: sourceUrl, status: pageStatus, tips: uniqueTips, links: links.buckets, discovered_domains: links.discovered_domains, error, ...(requiresJs ? { requires_js_rendering: true } : {}) });
+    pages.push({ source_url: target.url, status: pageStatus, tips: uniqueTips, links: links.buckets, discovered_domains: links.discovered_domains, error, depth: target.depth, ...(target.crawledFrom ? { crawled_from: target.crawledFrom } : {}), ...(requiresJs ? { requires_js_rendering: true } : {}) });
+
+    if (target.depth === 0 && approved.size) {
+      for (const link of links.buckets.content) {
+        const nextUrl = link.normalized_url;
+        if (!nextUrl || queued.has(nextUrl) || !domainApproved(nextUrl, approved)) continue;
+        queued.add(nextUrl);
+        queue.push({ url: nextUrl, depth: 1, crawledFrom: target.url });
+      }
+    }
   }
 
   const finished = new Date().toISOString();
