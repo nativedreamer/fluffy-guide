@@ -25,6 +25,14 @@ describe('strict free-tip extraction', () => {
     expect(tips[0]).toMatchObject({ section_heading: 'Free Tips', fixture: 'Telstar – Willem II', pick: 'Over 2.5', odds: '1.75' });
   });
 
+  it('keeps every qualifying table row, including BTS and BTTS markets', () => {
+    const html = '<section aria-label="Today’s free tips"><h2>Today’s free tips</h2><table><thead><tr><th>Date</th><th>Match</th><th>Tip</th><th>Odds</th></tr></thead><tbody><tr><td>Today</td><td>Alpha FC – Beta FC</td><td>BTS</td><td>1.90</td></tr><tr><td>Today</td><td>Gamma FC – Delta FC</td><td>BTTS: Yes</td><td>1.75</td></tr></tbody></table></section>';
+    const tips = extractFreeTips(html, source, '2026-12-18T12:00:00.000Z');
+    expect(tips).toHaveLength(2);
+    expect(tips.map((tip) => tip.pick)).toEqual(['BTS', 'BTTS: Yes']);
+    expect(tips.map((tip) => tip.odds)).toEqual(['1.90', '1.75']);
+  });
+
   it('returns an empty array when no free-tip section exists', () => {
     expect(extractFreeTips('<section><h2>Premium predictions</h2><p>Paid FC vs Member FC</p></section>', source)).toEqual([]);
   });

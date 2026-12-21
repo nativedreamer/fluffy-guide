@@ -37,14 +37,44 @@ function hasPaidContext($: ReturnType<typeof load>, node: ElementNode) {
 }
 
 function parseFields(rawText: string) {
-  const fixture = rawText.match(/\bmatch\s*[:\-]\s*([^|;]+?)(?=\s+(?:prediction|pick|tip|odds?|odd|result|date|league)\s*[:\-]|$)/i)?.[1]?.trim()
+  const fixture = rawText.match(/\bmatch\s*[:\-]\s*([^|;]+?)(?=\s+(?:prediction|pick|tip|bet|market|btts?|both\s+teams\s+to\s+score|odds?|odd|result|date|league)\s*[:\-]|$)/i)?.[1]?.trim()
     || rawText.match(/\b[A-Z][\p{L}\d.'’' -]{1,40}\s+(?:vs\.?|v\.?|[-–])\s+[A-Z][\p{L}\d.'’' -]{1,40}\b/u)?.[0]
     || null;
-  const pick = rawText.match(/(?:pick|prediction|tip)\s*[:\-]\s*([^|;\n]+?)(?=\s*(?:\(\s*\d+(?:\.\d+)?\s*\)|[—-]\s*(?:odds?|price)\b|$))/i)?.[1]?.trim() || null;
-  const odds = rawText.match(/(?:odds?|price)\s*[:\-]?\s*(\d+(?:\.\d+)?)/i)?.[1]
-    || rawText.match(/(?:pick|prediction|tip)\s*[:\-][^|;\n]+?\(\s*(\d+(?:\.\d+)?)\s*\)/i)?.[1]
+  const pick = rawText.match(/(?:pick|prediction|tip|bet|market|btts?|both\s+teams\s+to\s+score)\s*[:\-]\s*([^|;\n]+?)(?=\s*(?:\(\s*\d+(?:\.\d+)?\s*\)|[—-]\s*(?:odds?|price|odd)\b|\s+result\s*[:\-]|$))/i)?.[1]?.trim() || null;
+  const odds = rawText.match(/(?:odds?|price|odd)\s*[:\-]?\s*(\d+(?:\.\d+)?)/i)?.[1]
+    || rawText.match(/(?:pick|prediction|tip|bet|market|btts?)\s*[:\-][^|;\n]+?\(\s*(\d+(?:\.\d+)?)\s*\)/i)?.[1]
     || null;
   return { fixture, pick, odds };
+}
+
+function createRecord(sourceUrl: string, scrapedAt: string, sectionHeading: string, rawText: string, fields: Pick<TipRecord, 'fixture' | 'pick' | 'odds'>): TipRecord {
+  const normalized = `${sourceUrl}\n${rawText.toLowerCase()}`;
+  const id = createHash('sha256').update(normalized).digest('hex');
+  return { id, source_url: sourceUrl, scraped_at: scrapedAt, section_heading: sectionHeading, raw_text: rawText, ...fields };
+}
+
+function extractTableRecords($: ReturnType<typeof load>, node: ElementNode, sourceUrl: string, scrapedAt: string, sectionHeading: string) {
+  const records: TipRecord[] = [];
+  const current = $(node);
+  const tables = current.is('table') ? current : current.find('table');
+  tables.each((_, table) => {
+    const rows = $(table).find('tr').toArray();
+    if (!rows.length) return;
+    const headerCells = $(rows[0]).find('th,td').toArray().map((cell) => clean($(cell).text()).toLowerCase());
+    const matchIndex = headerCells.findIndex((header) => /match|fixture|game/.test(header));
+    const pickIndex = headerCells.findIndex((header) => /tip|pick|prediction|bet|market|btts?/.test(header));
+    const oddsIndex = headerCells.findIndex((header) => /odd|odds|price/.test(header));
+    if (matchIndex < 0 || pickIndex < 0) return;
+    rows.slice(1).forEach((row) => {
+      const cells = $(row).find('th,td').toArray().map((cell) => clean($(cell).text()));
+      const fixture = cells[matchIndex] || '';
+      const pick = cells[pickIndex] || '';
+      if (!fixture || !pick || /^(match|fixture|game)$/i.test(fixture) || /^(tip|pick|prediction|bet|market)$/i.test(pick)) return;
+      const odds = oddsIndex >= 0 ? cells[oddsIndex] || null : null;
+      records.push(createRecord(sourceUrl, scrapedAt, sectionHeading, clean(cells.join(' | ')), { fixture, pick, odds }));
+    });
+  });
+  return records;
 }
 
 export function extractFreeTips(html: string, sourceUrl: string, scrapedAt = new Date().toISOString()): TipRecord[] {
@@ -64,23 +94,17 @@ export function extractFreeTips(html: string, sourceUrl: string, scrapedAt = new
 
   const candidateNodes = new Set(candidates);
   for (const node of candidates.filter((candidate) => !$(candidate).parents().toArray().some((parent) => candidateNodes.has(parent)))) {
-    const rawText = clean($(node).text());
-    if (rawText.length < 8) continue;
-    const normalized = `${sourceUrl}\n${rawText.toLowerCase()}`;
-    const id = createHash('sha256').update(normalized).digest('hex');
-    if (seen.has(id)) continue;
-    seen.add(id);
     const sectionHeading = headingFor($, node);
-    const fieldText = rawText.replace(sectionHeading, '').trim();
-    const fields = parseFields(fieldText);
-    records.push({
-      id,
-      source_url: sourceUrl,
-      scraped_at: scrapedAt,
-      section_heading: sectionHeading,
-      raw_text: rawText,
-      ...fields
-    });
+    const tableRecords = extractTableRecords($, node, sourceUrl, scrapedAt, sectionHeading);
+    const rawText = clean($(node).text());
+    const genericRecords = tableRecords.length ? tableRecords : rawText.length >= 8
+      ? [createRecord(sourceUrl, scrapedAt, sectionHeading, rawText.replace(sectionHeading, '').trim() || rawText, parseFields(rawText.replace(sectionHeading, '').trim()))]
+      : [];
+    for (const record of genericRecords) {
+      if (seen.has(record.id)) continue;
+      seen.add(record.id);
+      records.push(record);
+    }
   }
 
   return records;
